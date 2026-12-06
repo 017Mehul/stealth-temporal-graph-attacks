@@ -15,6 +15,7 @@ except ImportError:
 from slrta.config import ensure_dirs, load_config, set_seed
 from slrta.data.io import labeled_node_mask, load_snapshots, require_first_seen_masks, split_indices
 from slrta.eval.metrics import compute_binary_metrics
+from slrta.eval.monitoring import monitoring_metrics
 from slrta.eval.thresholds import select_f1_threshold
 from slrta.models.dynamic_gcn_gru import MODEL_VERSION, DynamicGCNGRU
 
@@ -82,6 +83,7 @@ def eval_dynamic_per_snapshot(model, snapshots, indices, device, threshold, newl
             y_prob = probs_tn[idx][mask.to(device)].cpu().numpy()
             metrics = compute_binary_metrics(y_true, y_prob, threshold=threshold)
             metrics["snapshot_index"] = int(idx)
+            metrics["monitoring"] = monitoring_metrics(y_true, y_prob, threshold)
             results.append(metrics)
     return results
 
@@ -189,7 +191,8 @@ def main(config_path: str):
         raise RuntimeError("No labeled validation samples; cannot calibrate a threshold.")
     selected_threshold = select_f1_threshold(y_val_true, y_val_prob)
     val_metrics = eval_dynamic(model, snapshots, val_idx, device, threshold=selected_threshold)
-    test_metrics = eval_dynamic(model, snapshots, test_idx, device, threshold=selected_threshold)
+    y_test_true, y_test_prob = collect_dynamic_probs_and_labels(model, snapshots, test_idx, device)
+    test_metrics = compute_binary_metrics(y_test_true, y_test_prob, threshold=selected_threshold)
     all_active_test_metrics = eval_dynamic(
         model, snapshots, test_idx, device,
         threshold=selected_threshold, newly_observed_only=False,
@@ -220,6 +223,7 @@ def main(config_path: str):
         "checkpoint_selection": "maximum validation PR-AUC; falls back to validation F1 if PR-AUC is undefined",
         "evaluation_cohort": "newly observed labeled nodes only; nodes are supervised/evaluated once at first appearance",
         "test_per_snapshot_metrics": test_per_snapshot,
+        "test_monitoring": monitoring_metrics(y_test_true, y_test_prob, selected_threshold),
         "all_active_test_metrics_secondary": all_active_test_metrics,
         "selected_threshold": selected_threshold,
         "threshold_selection": "maximum validation F1; threshold frozen before test evaluation",
