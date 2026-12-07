@@ -16,6 +16,7 @@ from slrta.config import ensure_dirs, load_config, set_seed
 from slrta.data.io import labeled_node_mask, load_snapshots, require_first_seen_masks, split_indices
 from slrta.eval.metrics import compute_binary_metrics
 from slrta.eval.monitoring import monitoring_metrics
+from slrta.eval.readiness import snapshot_digest
 from slrta.eval.thresholds import select_f1_threshold
 from slrta.models.dynamic_gcn_gru import MODEL_VERSION, DynamicGCNGRU
 
@@ -108,6 +109,7 @@ def main(config_path: str):
     if requested_device.startswith("cuda") and not torch.cuda.is_available():
         raise RuntimeError("CUDA was requested in config but is unavailable; set project.device: cpu")
     device = torch.device(requested_device)
+    dataset_digest = snapshot_digest(cfg["paths"]["dynamic_dir"])
     snapshots = load_snapshots(cfg["paths"]["dynamic_dir"])
     require_first_seen_masks(snapshots, cfg.get("data", {}).get("dataset_type", "generic"))
     train_idx, val_idx, test_idx = split_indices(
@@ -216,6 +218,11 @@ def main(config_path: str):
         )
     out = {
         "model": "DynamicGCNGRU",
+        "clean_evaluation": {
+            "protocol_version": 1,
+            "snapshot_sha256": dataset_digest,
+            "all_first_seen_masks": all(hasattr(snapshot, "new_node_mask") for snapshot in snapshots),
+        },
         "model_version": MODEL_VERSION,
         "checkpoint_sha256": hashlib.sha256(best_path.read_bytes()).hexdigest(),
         "config": cfg,
